@@ -26,15 +26,19 @@ payment_bp = Blueprint("payment", __name__)
 
 RAZORPAY_KEY_ID     = os.getenv("RAZORPAY_KEY_ID", "rzp_test_Sjdo03sJMezzaQ")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "INDc15L27MhJMkRoIF30HXsi")
+MERCHANT_UPI_ID     = os.getenv("MERCHANT_UPI_ID", "anshul.meshram@ptyes")
 
 def is_demo_mode():
     """Check if we're in demo mode - dynamically checks Razorpay config."""
-    return not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET
+    # Demo mode if package not installed OR keys not set
+    return not RAZORPAY_AVAILABLE or not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET
 
 
 def _get_client():
-    if is_demo_mode():
-        return None
+    if not RAZORPAY_AVAILABLE:
+        raise RuntimeError(
+            "razorpay package is not installed. Run: pip install razorpay"
+        )
     if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
         raise RuntimeError(
             "Razorpay keys not configured. Set RAZORPAY_KEY_ID and "
@@ -77,12 +81,17 @@ def create_order():
             "currency": currency,
             "receipt":  receipt,
             "payment_capture": 1,
+            "notes": {
+                "merchant_upi": MERCHANT_UPI_ID,
+                "platform": "Eventique"
+            }
         })
         return jsonify({
-            "order_id": order["id"],
-            "amount":   order["amount"],
-            "currency": order["currency"],
-            "key_id":   RAZORPAY_KEY_ID,
+            "order_id":    order["id"],
+            "amount":      order["amount"],
+            "currency":    order["currency"],
+            "key_id":      RAZORPAY_KEY_ID,
+            "merchant_upi": MERCHANT_UPI_ID,
         }), 200
 
     except RuntimeError as exc:
@@ -159,5 +168,6 @@ def payment_status():
         "configured": not demo,
         "demo_mode": demo,
         "message": "Razorpay is configured" if not demo else ("Demo mode - " + (error_msg or "payments simulated")),
-        "has_keys": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET)
+        "has_keys": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
+        "merchant_upi": MERCHANT_UPI_ID,
     }), 200

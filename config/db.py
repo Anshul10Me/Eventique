@@ -35,9 +35,9 @@ def get_db():
         # Ping to verify connectivity on first call
         try:
             _client.admin.command("ping")
-            print("[DB] ✅  Connected to MongoDB Atlas")
+            print("[DB] Connected to MongoDB Atlas")
         except ConnectionFailure as exc:
-            raise RuntimeError(f"[DB] ❌  Cannot reach MongoDB: {exc}") from exc
+            raise RuntimeError(f"[DB] ERROR - Cannot reach MongoDB: {exc}") from exc
         _db = _client[DB_NAME]
         _ensure_indexes(_db)
     return _db

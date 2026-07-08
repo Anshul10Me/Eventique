@@ -6,6 +6,8 @@
 <title>Eventique</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<!-- Razorpay checkout SDK – loaded early so window.Razorpay is ready -->
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -363,7 +365,7 @@ function openBookModal(eventId){
         <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">TICKETS</label><input id="bk-tickets" class="input-glow" type="number" min="1" max="${ev.capacity-ev.registered}" value="1"/></div>
       </div>
       <div style="margin-top:20px;padding:14px;border-radius:11px;background:rgba(0,229,255,.05);border:1px solid rgba(0,229,255,.1)">
-<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span style="color:var(--muted)">Price per ticket</span><span>${ev.price===0?"Free":CURRENCY_SYMBOL+ev.price}</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span style="color:var(--muted)">Price per ticket</span><span>${ev.price===0?"Free":CURRENCY_SYMBOL+ev.price}</span></div>
         <div id="bk-total" style="display:flex;justify-content:space-between;font-size:16px;font-weight:800"><span>Total</span><span style="color:#00e5ff">${ev.price===0?"Free":CURRENCY_SYMBOL+ev.price}</span></div>
       </div>
       <div id="bk-err" style="color:#f472b6;font-size:12px;margin-top:10px;min-height:16px"></div>
@@ -377,7 +379,7 @@ function openBookModal(eventId){
   // Update total dynamically
   document.getElementById("bk-tickets").oninput=function(){
     const t=parseInt(this.value)||1;
-document.getElementById("bk-total").children[1].textContent=ev.price===0?"Free":CURRENCY_SYMBOL+(t*ev.price);
+    document.getElementById("bk-total").children[1].textContent=ev.price===0?"Free":CURRENCY_SYMBOL+(t*ev.price);
   };
 }
 
@@ -425,92 +427,100 @@ async function submitBooking(){
 // ═══════════════════════════════════════════════════════════════
 //  RAZORPAY PAYMENT
 // ═══════════════════════════════════════════════════════════════
-async function payAndBook(ev, name, email, tickets, totalUSD){
-  const amountINR=totalUSD*83; // approx conversion; replace with live rate
-  
-  // Debug: Log what we're doing
-  console.log("payAndBook called:", {ev, name, email, tickets, totalUSD, amountINR});
-  
+async function payAndBook(ev, name, email, tickets, totalPrice){
+  // totalPrice is in INR (event prices are in ₹)
   let orderData;
   try {
-    // Get order data - backend returns demo_mode if Razorpay not configured
-    orderData=await api("POST","/api/payment/order",{
-      amount: amountINR,
+    orderData = await api("POST", "/api/payment/order", {
+      amount:   totalPrice,
       currency: "INR",
-      receipt: `bk_${Date.now()}`
+      receipt:  `bk_${Date.now()}`
     });
-    console.log("orderData received:", orderData);
   } catch(err) {
-    console.error("Error creating order:", err);
     throw new Error("Failed to create payment order: " + err.message);
   }
 
-// Demo mode: Use if Razorpay not configured OR SDK not loaded
-  console.log("Checking demo mode:", RAZORPAY_CONFIGURED, orderData.demo_mode, "window.Razorpay:", !!window.Razorpay);
-  if(!RAZORPAY_CONFIGURED || orderData.demo_mode || !window.Razorpay){
-    try {
-      const verified=await api("POST","/api/payment/verify",{
-        razorpay_order_id:  orderData.order_id,
-        razorpay_payment_id: "demo_pay_"+Date.now(),
-        razorpay_signature:  "demo_signature",
-      });
-      if(!verified.verified) throw new Error("Payment verification failed");
-      
-      await api("POST","/api/bookings",{
-        event_id:ev.id, event_title:ev.title,
-        event_date:ev.date, event_image:ev.image,
-        user_name:name, user_email:email,
-        tickets, price_paid:totalUSD,
-        payment_id: verified.payment_id
-      });
-      await loadBookings();
-      await loadEvents();
-      document.getElementById("book-modal").remove();
-      toast("🎉 Booking confirmed! (Demo Mode)");
-    } catch(e){ 
-      throw new Error(e.message); 
-    }
+  // Demo mode: backend signals demo_mode, or Razorpay SDK not loaded
+  if(orderData.demo_mode || !window.Razorpay){
+    const verified = await api("POST", "/api/payment/verify", {
+      razorpay_order_id:   orderData.order_id,
+      razorpay_payment_id: "demo_pay_" + Date.now(),
+      razorpay_signature:  "demo_signature",
+    });
+    if(!verified.verified) throw new Error("Payment verification failed");
+    await api("POST", "/api/bookings", {
+      event_id: ev.id, event_title: ev.title,
+      event_date: ev.date, event_image: ev.image,
+      user_name: name, user_email: email,
+      tickets, price_paid: totalPrice,
+      payment_id: verified.payment_id
+    });
+    await loadBookings(); await loadEvents();
+    document.getElementById("book-modal").remove();
+    toast("Booking confirmed! (Demo Mode)");
     return;
   }
 
-  return new Promise((resolve,reject)=>{
-    if(!window.Razorpay){
-// In demo mode, we'll handle this differently below
-      console.log("Razorpay not available - will use demo mode");
-      return;
-    }
-    const rzp=new window.Razorpay({
-      key: orderData.key_id,
-      amount: orderData.amount,
-      currency: orderData.currency,
-      name: "Eventique",
+  // Real Razorpay checkout
+  return new Promise((resolve, reject) => {
+    const rzp = new window.Razorpay({
+      key:         orderData.key_id,
+      amount:      orderData.amount,
+      currency:    orderData.currency,
+      name:        "Eventique",
       description: ev.title,
-      order_id: orderData.order_id,
-      prefill: {name, email},
-      theme: {color:"#00e5ff"},
+      order_id:    orderData.order_id,
+      prefill:     { name, email },
+      theme:       { color: "#00e5ff" },
+      notes: {
+        merchant_upi: orderData.merchant_upi || "anshul.meshram@ptyes",
+        event:        ev.title,
+        platform:     "Eventique"
+      },
+      config: {
+        display: {
+          blocks: {
+            upi_block: {
+              name: "Pay via UPI",
+              instruments: [
+                { method: "upi" }
+              ]
+            },
+            other: {
+              name: "Other Payment Methods",
+              instruments: [
+                { method: "card" },
+                { method: "netbanking" },
+                { method: "wallet" }
+              ]
+            }
+          },
+          sequence: ["block.upi_block", "block.other"],
+          preferences: { show_default_blocks: false }
+        }
+      },
       handler: async function(response){
         try {
-          const verified=await api("POST","/api/payment/verify",{
-            razorpay_order_id:  response.razorpay_order_id,
+          const verified = await api("POST", "/api/payment/verify", {
+            razorpay_order_id:   response.razorpay_order_id,
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature:  response.razorpay_signature,
           });
           if(!verified.verified) throw new Error("Payment verification failed");
-          await api("POST","/api/bookings",{
-            event_id:ev.id, event_title:ev.title,
-            event_date:ev.date, event_image:ev.image,
-            user_name:name, user_email:email,
-            tickets, price_paid:totalUSD,
+          await api("POST", "/api/bookings", {
+            event_id: ev.id, event_title: ev.title,
+            event_date: ev.date, event_image: ev.image,
+            user_name: name, user_email: email,
+            tickets, price_paid: totalPrice,
             payment_id: response.razorpay_payment_id
           });
-          await loadBookings();
-          await loadEvents();
+          await loadBookings(); await loadEvents();
           document.getElementById("book-modal")?.remove();
-          toast("🎉 Payment successful! Booking confirmed.");
+          toast("Payment successful! Booking confirmed.");
           resolve();
-        } catch(e){ reject(e) }
+        } catch(e){ reject(e); }
       },
-      modal:{ondismiss:()=>reject(new Error("Payment cancelled"))}
+      modal: { ondismiss: () => reject(new Error("Payment cancelled")) }
     });
     rzp.open();
   });
@@ -960,7 +970,5 @@ function setView(v){
 })();
 </script>
 
-<!-- Razorpay checkout SDK – required for paid event booking -->
-<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 </body>
 </html>

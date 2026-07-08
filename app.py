@@ -93,7 +93,7 @@ def seed_demo_events():
         except Exception as e:
             print(f"[Seed] Error processing '{ev['title']}': {e}")
 
-    print(f"[Seed] ✅  Seed check and cleanup completed.")
+    print(f"[Seed] Seed check and cleanup completed.")
 
 
 # ── Entry point ─────────────────────────────────────────────────────────────
