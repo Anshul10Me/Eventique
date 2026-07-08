@@ -24,8 +24,8 @@ except ImportError:
 
 payment_bp = Blueprint("payment", __name__)
 
-RAZORPAY_KEY_ID     = os.getenv("RAZORPAY_KEY_ID", "rzp_test_Sjdo03sJMezzaQ")
-RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "INDc15L27MhJMkRoIF30HXsi")
+RAZORPAY_KEY_ID     = os.getenv("RAZORPAY_KEY_ID", "rzp_test************")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "************")
 MERCHANT_UPI_ID     = os.getenv("MERCHANT_UPI_ID", "anshul.meshram@ptyes")
 
 def is_demo_mode():
