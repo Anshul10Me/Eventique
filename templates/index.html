@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Eventique</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#040d1a;--bg2:#071428;
+  --cyan:#00e5ff;--mint:#00ffb3;--teal:#00c9a7;
+  --violet:#7c3aed;--pink:#f472b6;
+  --glass:rgba(255,255,255,0.06);--glass2:rgba(255,255,255,0.10);
+  --gb:rgba(255,255,255,0.14);--text:#f0f8ff;--muted:#7fa8c9;
+}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:'Plus Jakarta Sans',sans-serif;min-height:100vh;overflow-x:hidden}
+h1,h2,h3,h4{font-family:'Syne',sans-serif}
+button,input,textarea,select{font-family:'Plus Jakarta Sans',sans-serif}
+::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:linear-gradient(var(--cyan),var(--mint));border-radius:9px}
+@keyframes fadeUp{from{opacity:0;transform:translateY(26px)}to{opacity:1;transform:translateY(0)}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+@keyframes aurora{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(1.2)}100%{transform:rotate(360deg) scale(1)}}
+@keyframes popIn{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:scale(1)}}
+@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+.fade-up{animation:fadeUp .5s cubic-bezier(.22,1,.36,1) both}
+.glass{background:var(--glass);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border:1px solid var(--gb)}
+.glass2{background:var(--glass2);backdrop-filter:blur(32px) saturate(200%);-webkit-backdrop-filter:blur(32px) saturate(200%);border:1px solid rgba(255,255,255,.18)}
+.glow-btn{position:relative;overflow:hidden;transition:all .25s cubic-bezier(.22,1,.36,1);cursor:pointer}
+.glow-btn::after{content:'';position:absolute;inset:0;background:linear-gradient(120deg,transparent 25%,rgba(255,255,255,.15) 50%,transparent 75%);transform:translateX(-100%);transition:transform .5s}
+.glow-btn:hover::after{transform:translateX(100%)}
+.glow-btn:hover{transform:translateY(-2px)}
+.card-hover{transition:transform .3s cubic-bezier(.22,1,.36,1),box-shadow .3s}
+.card-hover:hover{transform:translateY(-7px) scale(1.01);box-shadow:0 28px 70px rgba(0,229,255,.13),0 4px 20px rgba(0,0,0,.5)!important}
+.input-glow{width:100%;padding:10px 14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:10px;color:var(--text);font-size:13px;transition:border-color .2s,box-shadow .2s}
+.input-glow:focus{outline:none;border-color:var(--cyan)!important;box-shadow:0 0 0 3px rgba(0,229,255,.14),0 0 22px rgba(0,229,255,.1)}
+.tag{display:inline-block;padding:3px 10px;border-radius:99px;font-size:10px;font-weight:700;letter-spacing:.5px;background:linear-gradient(135deg,rgba(0,229,255,.14),rgba(0,255,179,.08));border:1px solid rgba(0,229,255,.22);color:var(--cyan)}
+.aurora-orb{position:fixed;border-radius:50%;filter:blur(55px);pointer-events:none;animation:aurora linear infinite}
+.hidden{display:none!important}
+.spinner{width:20px;height:20px;border:2px solid rgba(0,229,255,.3);border-top-color:var(--cyan);border-radius:50%;animation:spin .7s linear infinite;display:inline-block}
+.toast{position:fixed;bottom:28px;right:28px;z-index:9999;padding:14px 22px;border-radius:13px;font-weight:600;font-size:13px;animation:popIn .3s both;backdrop-filter:blur(20px)}
+.toast-ok{background:rgba(0,255,179,.13);border:1px solid rgba(0,255,179,.3);color:#00ffb3}
+.toast-err{background:rgba(244,114,182,.13);border:1px solid rgba(244,114,182,.3);color:#f472b6}
+select option{background:#071428}
+</style>
+</head>
+<body>
+
+<!-- Aurora background -->
+<div id="aurora" style="position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden"></div>
+
+<!-- App root -->
+<div id="app" style="position:relative;z-index:1;min-height:100vh"></div>
+
+<!-- Toast container -->
+<div id="toast-container"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  CONFIG & STATE
+// ═══════════════════════════════════════════════════════════════
+const API = "";  // Flask serves from same origin
+let RAZORPAY_CONFIGURED = false; // Will be checked on init
+const CATS = ["All","Conference","Concert","Workshop","Gala"];
+const CURRENCY_SYMBOL = "₹"; // Indian Rupee symbol
+const fmt  = d => new Date(d+"T00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
+const pct  = (r,c) => Math.min(100,Math.round(r/c*100));
+
+let state = {
+  view:     "home",
+  events:   [],
+  bookings: [],
+  user:     JSON.parse(localStorage.getItem("eq_user")||"null"),
+  token:    localStorage.getItem("eq_token")||"",
+  filter:   "All",
+  search:   "",
+  loading:  false,
+};
+
+// ═══════════════════════════════════════════════════════════════
+//  API HELPERS
+// ═══════════════════════════════════════════════════════════════
+async function api(method, path, body){
+  const headers = {"Content-Type":"application/json"};
+  if(state.token) headers["Authorization"]="Bearer "+state.token;
+  const r = await fetch(API+path,{method,headers,body:body?JSON.stringify(body):undefined});
+  const data = await r.json();
+  if(!r.ok) throw new Error(data.error||"Request failed");
+  return data;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  TOAST
+// ═══════════════════════════════════════════════════════════════
+function toast(msg,type="ok"){
+  const el=document.createElement("div");
+  el.className=`toast toast-${type}`;
+  el.textContent=msg;
+  document.getElementById("toast-container").appendChild(el);
+  setTimeout(()=>el.remove(),3500);
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  AURORA BACKGROUND
+// ═══════════════════════════════════════════════════════════════
+(function initAurora(){
+  const orbs=[
+    {x:"2%",y:"8%",s:700,c1:"#00e5ff",c2:"#0057ff",d:18},
+    {x:"72%",y:"2%",s:550,c1:"#00ffb3",c2:"#00e5ff",d:23},
+    {x:"45%",y:"55%",s:800,c1:"#7c3aed",c2:"#f472b6",d:27},
+    {x:"82%",y:"65%",s:450,c1:"#00c9a7",c2:"#00e5ff",d:21},
+    {x:"15%",y:"75%",s:500,c1:"#f472b6",c2:"#7c3aed",d:25},
+  ];
+  const container=document.getElementById("aurora");
+  orbs.forEach(o=>{
+    const d=document.createElement("div");
+    d.className="aurora-orb";
+    d.style.cssText=`left:${o.x};top:${o.y};width:${o.s}px;height:${o.s}px;background:radial-gradient(circle,${o.c1}1f 0%,${o.c2}0f 55%,transparent 70%);animation-duration:${o.d}s`;
+    container.appendChild(d);
+  });
+  const grid=document.createElement("div");
+  grid.style.cssText="position:absolute;inset:0;background-image:linear-gradient(rgba(0,229,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(0,229,255,.025) 1px,transparent 1px);background-size:64px 64px";
+  container.appendChild(grid);
+})();
+
+// ═══════════════════════════════════════════════════════════════
+//  RENDER ENGINE  (simple virtual DOM replacement)
+// ═══════════════════════════════════════════════════════════════
+function render(){
+  const app=document.getElementById("app");
+  app.innerHTML="";
+  app.style.display="flex";
+  app.style.flexDirection="column";
+  app.appendChild(renderNav());
+  const main=document.createElement("div");
+  main.style.flex="1";
+  if(state.view==="home"){
+    main.appendChild(renderHero());
+    main.appendChild(renderHomeView());
+  } else if(state.view==="my-bookings"){
+    main.appendChild(renderBookingsView());
+  } else if(state.view==="admin"){
+    main.appendChild(renderAdminView());
+  } else if(state.view==="auth"){
+    main.appendChild(renderAuthView());
+  }
+  app.appendChild(main);
+  app.appendChild(renderFooter());
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  FOOTER
+// ═══════════════════════════════════════════════════════════════
+function renderFooter(){
+  const f=document.createElement("footer");
+  f.className="glass";
+  f.style.cssText="padding:24px 32px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;border-bottom:none;border-left:none;border-right:none;border-top:1px solid rgba(0,229,255,.1);margin-top:auto;";
+  f.innerHTML=`
+    <div style="font-size:13px;color:var(--muted)">
+      &copy; ${new Date().getFullYear()} ANSHUL MESHRAM. All rights reserved.
+    </div>
+    <div style="display:flex;gap:16px;align-items:center;font-size:13px;color:var(--muted);flex-wrap:wrap">
+      <span style="font-weight:600">Need Help? Contact:</span>
+      <a href="tel:+919165568234" style="color:#00e5ff;text-decoration:none;font-weight:700;transition:color .2s" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#00e5ff'">📞 +91 9165568234</a>
+      <a href="https://www.instagram.com/mr._meshram10?igsh=MTMwYmhlaTBlOHcwcg%3D%3D" target="_blank" style="color:#f472b6;text-decoration:none;font-weight:700;transition:color .2s" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#f472b6'">📸 Instagram</a>
+      <a href="https://www.linkedin.com/in/anshul-meshram-93ba41214/" target="_blank" style="color:#00ffb3;text-decoration:none;font-weight:700;transition:color .2s" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#00ffb3'">💼 LinkedIn</a>
+    </div>`;
+  return f;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  NAV
+// ═══════════════════════════════════════════════════════════════
+function renderNav(){
+  const nav=document.createElement("nav");
+  nav.className="glass";
+  nav.style.cssText="position:sticky;top:0;z-index:100;padding:0 32px;height:66px;display:flex;align-items:center;justify-content:space-between;border-top:none;border-left:none;border-right:none;border-bottom:1px solid rgba(0,229,255,.1)";
+
+  // Logo
+  const logo=document.createElement("div");
+  logo.style.cssText="display:flex;align-items:center;gap:12px;cursor:pointer";
+  logo.innerHTML=`<div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#00e5ff,#00ffb3);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;color:#040d1a;box-shadow:0 0 24px rgba(0,229,255,.55)">✦</div><span style="font-family:'Syne',sans-serif;font-weight:800;font-size:22px;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent">Eventique</span>`;
+  logo.onclick=()=>setView("home");
+  nav.appendChild(logo);
+
+  // Nav links
+  const links=document.createElement("div");
+  links.style.cssText="display:flex;gap:4px;align-items:center";
+  const cnt=state.bookings.length;
+  const navItems=[["home","Events"],["my-bookings",`Bookings${cnt>0?` (${cnt})`:""}`],["admin","Admin"]];
+  navItems.forEach(([v,l])=>{
+    const btn=document.createElement("button");
+    const active=state.view===v;
+    btn.className="glow-btn";
+    btn.textContent=l;
+    btn.style.cssText=`padding:9px 20px;border-radius:10px;border:1px solid ${active?"rgba(0,229,255,.45)":"transparent"};background:${active?"linear-gradient(135deg,rgba(0,229,255,.16),rgba(0,255,179,.1))":"transparent"};color:${active?"#00e5ff":"rgba(240,248,255,.65)"};font-weight:600;font-size:13px;box-shadow:${active?"0 0 18px rgba(0,229,255,.12)":"none"}`;
+    btn.onclick=()=>setView(v);
+    links.appendChild(btn);
+  });
+
+  if(state.user){
+    const userName=document.createElement("span");
+    userName.textContent=`👤 ${state.user.name.split(" ")[0]}`;
+    userName.style.cssText="color:#00ffb3;font-weight:700;font-size:13px;margin-left:8px;margin-right:4px;";
+    links.appendChild(userName);
+
+    const logoutBtn=document.createElement("button");
+    logoutBtn.className="glow-btn";
+    logoutBtn.textContent="Log Out";
+    logoutBtn.style.cssText="padding:9px 16px;border-radius:10px;border:1px solid rgba(244,114,182,.3);background:rgba(244,114,182,.07);color:#f472b6;font-weight:600;font-size:13px;";
+    logoutBtn.onclick=logout;
+    links.appendChild(logoutBtn);
+  } else {
+    const authBtn=document.createElement("button");
+    authBtn.className="glow-btn";
+    authBtn.textContent="Login / Sign Up";
+    authBtn.style.cssText="padding:9px 16px;border-radius:10px;border:1px solid rgba(0,229,255,.3);background:rgba(0,229,255,.07);color:#00e5ff;font-weight:600;font-size:13px;margin-left:8px";
+    authBtn.onclick=()=>setView("auth");
+    links.appendChild(authBtn);
+  }
+  nav.appendChild(links);
+  return nav;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  HERO
+// ═══════════════════════════════════════════════════════════════
+function renderHero(){
+  const div=document.createElement("div");
+  div.style.cssText="position:relative;overflow:hidden;padding:96px 40px 80px;text-align:center";
+  div.innerHTML=`
+    <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 18px;border-radius:99px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.18);margin-bottom:28px">
+      <span style="width:6px;height:6px;border-radius:50%;background:#00e5ff;box-shadow:0 0 8px #00e5ff;display:inline-block"></span>
+      <span style="font-size:12px;font-weight:600;color:var(--cyan);letter-spacing:.5px">DISCOVER · BOOK · EXPERIENCE</span>
+    </div>
+    <h1 class="fade-up" style="font-size:clamp(52px,8vw,96px);font-weight:900;line-height:1;margin-bottom:28px;background:linear-gradient(135deg,#f0f8ff 30%,#00e5ff 60%,#00ffb3 85%);-webkit-background-clip:text;-webkit-text-fill-color:transparent">Find Your<br/>Next Event</h1>
+    <p class="fade-up" style="font-size:18px;color:var(--muted);max-width:500px;margin:0 auto 42px;line-height:1.6;animation-delay:.1s">Curated experiences from intimate workshops to grand galas — all in one place.</p>
+    <div class="fade-up" style="animation-delay:.2s;display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
+      <button class="glow-btn" onclick="document.getElementById('events-grid').scrollIntoView({behavior:'smooth'})" style="padding:16px 36px;border-radius:14px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:16px;box-shadow:0 4px 30px rgba(0,229,255,.45)">Browse Events</button>
+      ${!state.user?`<button class="glow-btn" onclick="setView('auth')" style="padding:16px 36px;border-radius:14px;border:1px solid rgba(0,229,255,.25);background:rgba(0,229,255,.06);color:#00e5ff;font-weight:700;font-size:16px">Create Account</button>`:""}
+    </div>`;
+  return div;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  HOME VIEW
+// ═══════════════════════════════════════════════════════════════
+function renderHomeView(){
+  const wrap=document.createElement("div");
+  wrap.style.cssText="max-width:1280px;margin:0 auto;padding:0 24px 80px";
+
+  // Filter bar
+  const filterBar=document.createElement("div");
+  filterBar.style.cssText="display:flex;gap:10px;margin-bottom:32px;flex-wrap:wrap;align-items:center";
+  filterBar.innerHTML=`<input id="search-box" type="text" placeholder="Search events…" class="input-glow" style="width:220px;padding:9px 14px;font-size:13px" value="${state.search}"/>`;
+  CATS.forEach(c=>{
+    const btn=document.createElement("button");
+    btn.className="glow-btn";
+    btn.textContent=c;
+    const active=state.filter===c;
+    btn.style.cssText=`padding:9px 18px;border-radius:10px;border:1px solid ${active?"rgba(0,229,255,.45)":"rgba(255,255,255,.08)"};background:${active?"linear-gradient(135deg,rgba(0,229,255,.18),rgba(0,255,179,.1))":"rgba(255,255,255,.03)"};color:${active?"#00e5ff":"rgba(240,248,255,.6)"};font-weight:600;font-size:13px`;
+    btn.onclick=()=>{state.filter=c;render()};
+    filterBar.appendChild(btn);
+  });
+  wrap.appendChild(filterBar);
+
+  // Events grid
+  const grid=document.createElement("div");
+  grid.id="events-grid";
+  grid.style.cssText="display:grid;grid-template-columns:1fr;gap:24px";
+
+  const filtered=state.events.filter(ev=>{
+    const catOk=state.filter==="All"||ev.category===state.filter;
+    const q=state.search.toLowerCase();
+    const srchOk=!q||ev.title.toLowerCase().includes(q)||ev.location.toLowerCase().includes(q);
+    return catOk&&srchOk;
+  });
+
+  if(state.loading){
+    grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:80px;color:var(--muted)"><div class="spinner" style="width:36px;height:36px;margin:0 auto 16px"></div><p>Loading events…</p></div>`;
+  } else if(filtered.length===0){
+    grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;padding:80px;color:var(--muted)"><div style="font-size:48px;margin-bottom:16px">🔍</div><p>No events found.</p></div>`;
+  } else {
+    filtered.forEach(ev=>grid.appendChild(renderEventCard(ev)));
+  }
+  wrap.appendChild(grid);
+
+  // Wire search
+  setTimeout(()=>{
+    const sb=document.getElementById("search-box");
+    if(sb) sb.oninput=e=>{state.search=e.target.value;render()};
+  },0);
+
+  return wrap;
+}
+
+function renderEventCard(ev){
+  const spotsLeft=ev.capacity-ev.registered;
+  const full=spotsLeft<=0;
+  const f=pct(ev.registered,ev.capacity);
+  const g=f>80?"linear-gradient(90deg,#f472b6,#ec4899)":f>60?"linear-gradient(90deg,#fb923c,#f59e0b)":"linear-gradient(90deg,#00e5ff,#00ffb3)";
+  const glow=f>80?"#f472b688":f>60?"#fb923c88":"#00e5ff88";
+
+  const card=document.createElement("div");
+  card.className="glass card-hover fade-up";
+  card.style.cssText="border-radius:20px;overflow:hidden;display:flex;flex-direction:column;border-color:rgba(0,229,255,.1);background:linear-gradient(145deg,rgba(0,229,255,.04),rgba(7,20,40,.8))";
+  card.innerHTML=`
+    <div style="position:relative;height:200px;overflow:hidden">
+      <img src="${ev.image||'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=800&q=80'}" alt="${ev.title}" style="width:100%;height:100%;object-fit:cover;transition:transform .4s" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'"/>
+      <div style="position:absolute;inset:0;background:linear-gradient(to top,rgba(4,13,26,.9) 0%,transparent 50%)"></div>
+      <div style="position:absolute;top:14px;left:14px"><span class="tag">${ev.category}</span></div>
+${ev.price===0?"FREE":CURRENCY_SYMBOL+ev.price}</div>
+    </div>
+    <div style="padding:20px 22px;flex:1;display:flex;flex-direction:column">
+      <h3 style="font-size:18px;font-weight:800;margin-bottom:10px;line-height:1.2">${ev.title}</h3>
+      <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:14px">
+        <span style="font-size:12px;color:var(--muted)">📅 ${fmt(ev.date)} · ${ev.time}</span>
+        <span style="font-size:12px;color:var(--muted)">📍 ${ev.location}</span>
+      </div>
+      <p style="font-size:13px;color:rgba(240,248,255,.65);line-height:1.55;margin-bottom:16px;flex:1">${ev.desc}</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px">
+        ${(ev.tags||[]).map(t=>`<span class="tag">${t}</span>`).join("")}
+      </div>
+      <!-- Capacity bar -->
+      <div style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:5px">
+          <span>${ev.registered}/${ev.capacity} registered</span><span style="color:#00ffb3">${f}% full</span>
+        </div>
+        <div style="height:5px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden">
+          <div style="height:100%;border-radius:99px;width:${f}%;background:${g};box-shadow:0 0 8px ${glow};transition:width .9s cubic-bezier(.22,1,.36,1)"></div>
+        </div>
+      </div>
+      <button class="glow-btn" ${full?"disabled":""} onclick="openBookModal('${ev.id}')" style="width:100%;padding:12px;border-radius:11px;border:none;background:${full?"rgba(255,255,255,.06)":"linear-gradient(135deg,#00e5ff,#00ffb3)"};color:${full?"var(--muted)":"#040d1a"};font-weight:800;font-size:14px;cursor:${full?"not-allowed":"pointer"};box-shadow:${full?"none":"0 4px 22px rgba(0,229,255,.35)"}">${full?"Fully Booked":"Book Now"}</button>
+    </div>`;
+  return card;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  BOOKING MODAL
+// ═══════════════════════════════════════════════════════════════
+let _bookingModalEv=null;
+function openBookModal(eventId){
+  const ev=state.events.find(e=>e.id===eventId);
+  if(!ev) return;
+  _bookingModalEv=ev;
+
+  const overlay=document.createElement("div");
+  overlay.id="book-modal";
+  overlay.style.cssText="position:fixed;inset:0;z-index:300;background:rgba(4,13,26,.87);backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:center;padding:24px";
+  overlay.onclick=e=>{if(e.target===overlay)overlay.remove()};
+
+  const isFree=ev.price===0;
+  overlay.innerHTML=`
+    <div class="glass2 fade-up" style="border-radius:20px;width:100%;max-width:480px;padding:34px;background:linear-gradient(145deg,rgba(0,229,255,.065),rgba(7,20,40,.96));border-color:rgba(0,229,255,.2);box-shadow:0 0 70px rgba(0,229,255,.07)">
+      <h3 style="font-size:22px;margin-bottom:6px;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent">Book Tickets</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:24px">${ev.title}</p>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">YOUR NAME</label><input id="bk-name" class="input-glow" type="text" placeholder="Full name" value="${state.user?state.user.name:""}"/></div>
+        <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">YOUR EMAIL</label><input id="bk-email" class="input-glow" type="email" placeholder="Email address" value="${state.user?state.user.email:""}"/></div>
+        <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">TICKETS</label><input id="bk-tickets" class="input-glow" type="number" min="1" max="${ev.capacity-ev.registered}" value="1"/></div>
+      </div>
+      <div style="margin-top:20px;padding:14px;border-radius:11px;background:rgba(0,229,255,.05);border:1px solid rgba(0,229,255,.1)">
+<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span style="color:var(--muted)">Price per ticket</span><span>${ev.price===0?"Free":CURRENCY_SYMBOL+ev.price}</span></div>
+        <div id="bk-total" style="display:flex;justify-content:space-between;font-size:16px;font-weight:800"><span>Total</span><span style="color:#00e5ff">${ev.price===0?"Free":CURRENCY_SYMBOL+ev.price}</span></div>
+      </div>
+      <div id="bk-err" style="color:#f472b6;font-size:12px;margin-top:10px;min-height:16px"></div>
+      <div style="display:flex;gap:10px;margin-top:20px">
+        <button class="glow-btn" onclick="document.getElementById('book-modal').remove()" style="flex:1;padding:12px;border-radius:11px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.03);color:rgba(240,248,255,.65);font-weight:600;font-size:13px">Cancel</button>
+        <button class="glow-btn" id="bk-submit" onclick="submitBooking()" style="flex:2;padding:12px;border-radius:11px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:14px;box-shadow:0 4px 22px rgba(0,229,255,.42)">${isFree?"Confirm Booking":"Pay & Book"}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  // Update total dynamically
+  document.getElementById("bk-tickets").oninput=function(){
+    const t=parseInt(this.value)||1;
+document.getElementById("bk-total").children[1].textContent=ev.price===0?"Free":CURRENCY_SYMBOL+(t*ev.price);
+  };
+}
+
+async function submitBooking(){
+  const ev=_bookingModalEv;
+  if(!ev) return;
+  const name=document.getElementById("bk-name").value.trim();
+  const email=document.getElementById("bk-email").value.trim();
+  const tickets=parseInt(document.getElementById("bk-tickets").value)||1;
+  const errEl=document.getElementById("bk-err");
+  errEl.textContent="";
+
+  if(!name||!email){errEl.textContent="Please fill in name and email.";return}
+  if(tickets<1){errEl.textContent="At least 1 ticket required.";return}
+
+  const btn=document.getElementById("bk-submit");
+  btn.innerHTML=`<span class="spinner"></span>`;
+  btn.disabled=true;
+
+  try {
+    const totalPrice=ev.price*tickets;
+
+    // If paid event, go through Razorpay
+    if(ev.price>0){
+      await payAndBook(ev,name,email,tickets,totalPrice);
+    } else {
+      await api("POST","/api/bookings",{
+        event_id:ev.id, event_title:ev.title,
+        event_date:ev.date, event_image:ev.image,
+        user_name:name, user_email:email,
+        tickets, price_paid:0, payment_id:"free"
+      });
+      await loadBookings();
+      await loadEvents();
+      document.getElementById("book-modal").remove();
+      toast("🎉 Booking confirmed!");
+    }
+  } catch(e){
+    errEl.textContent=e.message;
+    btn.innerHTML=ev.price>0?"Pay & Book":"Confirm Booking";
+    btn.disabled=false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  RAZORPAY PAYMENT
+// ═══════════════════════════════════════════════════════════════
+async function payAndBook(ev, name, email, tickets, totalUSD){
+  const amountINR=totalUSD*83; // approx conversion; replace with live rate
+  
+  // Debug: Log what we're doing
+  console.log("payAndBook called:", {ev, name, email, tickets, totalUSD, amountINR});
+  
+  let orderData;
+  try {
+    // Get order data - backend returns demo_mode if Razorpay not configured
+    orderData=await api("POST","/api/payment/order",{
+      amount: amountINR,
+      currency: "INR",
+      receipt: `bk_${Date.now()}`
+    });
+    console.log("orderData received:", orderData);
+  } catch(err) {
+    console.error("Error creating order:", err);
+    throw new Error("Failed to create payment order: " + err.message);
+  }
+
+// Demo mode: Use if Razorpay not configured OR SDK not loaded
+  console.log("Checking demo mode:", RAZORPAY_CONFIGURED, orderData.demo_mode, "window.Razorpay:", !!window.Razorpay);
+  if(!RAZORPAY_CONFIGURED || orderData.demo_mode || !window.Razorpay){
+    try {
+      const verified=await api("POST","/api/payment/verify",{
+        razorpay_order_id:  orderData.order_id,
+        razorpay_payment_id: "demo_pay_"+Date.now(),
+        razorpay_signature:  "demo_signature",
+      });
+      if(!verified.verified) throw new Error("Payment verification failed");
+      
+      await api("POST","/api/bookings",{
+        event_id:ev.id, event_title:ev.title,
+        event_date:ev.date, event_image:ev.image,
+        user_name:name, user_email:email,
+        tickets, price_paid:totalUSD,
+        payment_id: verified.payment_id
+      });
+      await loadBookings();
+      await loadEvents();
+      document.getElementById("book-modal").remove();
+      toast("🎉 Booking confirmed! (Demo Mode)");
+    } catch(e){ 
+      throw new Error(e.message); 
+    }
+    return;
+  }
+
+  return new Promise((resolve,reject)=>{
+    if(!window.Razorpay){
+// In demo mode, we'll handle this differently below
+      console.log("Razorpay not available - will use demo mode");
+      return;
+    }
+    const rzp=new window.Razorpay({
+      key: orderData.key_id,
+      amount: orderData.amount,
+      currency: orderData.currency,
+      name: "Eventique",
+      description: ev.title,
+      order_id: orderData.order_id,
+      prefill: {name, email},
+      theme: {color:"#00e5ff"},
+      handler: async function(response){
+        try {
+          const verified=await api("POST","/api/payment/verify",{
+            razorpay_order_id:  response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature:  response.razorpay_signature,
+          });
+          if(!verified.verified) throw new Error("Payment verification failed");
+          await api("POST","/api/bookings",{
+            event_id:ev.id, event_title:ev.title,
+            event_date:ev.date, event_image:ev.image,
+            user_name:name, user_email:email,
+            tickets, price_paid:totalUSD,
+            payment_id: response.razorpay_payment_id
+          });
+          await loadBookings();
+          await loadEvents();
+          document.getElementById("book-modal")?.remove();
+          toast("🎉 Payment successful! Booking confirmed.");
+          resolve();
+        } catch(e){ reject(e) }
+      },
+      modal:{ondismiss:()=>reject(new Error("Payment cancelled"))}
+    });
+    rzp.open();
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  BOOKINGS VIEW
+// ═══════════════════════════════════════════════════════════════
+function renderBookingsView(){
+  const wrap=document.createElement("div");
+  wrap.style.cssText="max-width:900px;margin:0 auto;padding:48px 24px 80px";
+
+  const hdr=document.createElement("div");
+  hdr.style.cssText="margin-bottom:36px";
+  hdr.innerHTML=`<h2 style="font-size:36px;font-weight:900;margin-bottom:8px;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent">My Bookings</h2><p style="color:var(--muted)">Your upcoming experiences</p>`;
+  wrap.appendChild(hdr);
+
+  if(state.loading){
+    wrap.innerHTML+=`<div style="text-align:center;padding:80px;color:var(--muted)"><div class="spinner" style="width:36px;height:36px;margin:0 auto 16px"></div></div>`;
+    return wrap;
+  }
+
+  if(state.bookings.length===0){
+    const empty=document.createElement("div");
+    empty.style.cssText="text-align:center;padding:80px;color:var(--muted)";
+    empty.innerHTML=`<div style="font-size:56px;margin-bottom:16px">🎫</div><h3 style="margin-bottom:8px;font-size:22px;color:var(--text)">No bookings yet</h3><p>Browse events and book your next experience!</p><button class="glow-btn" onclick="setView('home')" style="margin-top:24px;padding:12px 28px;border-radius:11px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:14px">Browse Events</button>`;
+    wrap.appendChild(empty);
+    return wrap;
+  }
+
+  const grid=document.createElement("div");
+  grid.style.cssText="display:flex;flex-direction:column;gap:16px";
+  state.bookings.forEach(bk=>{
+    const card=document.createElement("div");
+    card.className="glass card-hover";
+    card.style.cssText="border-radius:16px;overflow:hidden;display:flex;align-items:stretch;border-color:rgba(0,229,255,.1);background:linear-gradient(135deg,rgba(0,229,255,.04),rgba(7,20,40,.8))";
+    card.innerHTML=`
+      <div style="width:120px;min-height:120px;flex-shrink:0;overflow:hidden">
+        <img src="${bk.event_image||'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=400&q=60'}" style="width:100%;height:100%;object-fit:cover"/>
+      </div>
+      <div style="flex:1;padding:18px 20px;display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <h3 style="font-size:16px;font-weight:800;margin-bottom:5px">${bk.event_title}</h3>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px">📅 ${bk.event_date?fmt(bk.event_date):""}</div>
+          <div style="font-size:12px;color:var(--muted)">👤 ${bk.user_name} · ${bk.tickets} ticket${bk.tickets>1?"s":""} · ${bk.price_paid===0?"Free":"$"+bk.price_paid}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
+          <span style="padding:4px 12px;border-radius:99px;font-size:10px;font-weight:700;background:rgba(0,255,179,.1);border:1px solid rgba(0,255,179,.25);color:#00ffb3">✓ Confirmed</span>
+          <button class="glow-btn" onclick="cancelBooking('${bk.id}')" style="padding:5px 14px;border-radius:8px;border:1px solid rgba(244,114,182,.3);background:rgba(244,114,182,.07);color:#f472b6;font-size:11px;font-weight:700">Cancel</button>
+        </div>
+      </div>`;
+    grid.appendChild(card);
+  });
+  wrap.appendChild(grid);
+  return wrap;
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  ADMIN VIEW
+// ═══════════════════════════════════════════════════════════════
+let _adminTab="events";
+let _editingEvent=null;
+let _showEventForm=false;
+
+function renderAdminView(){
+  const wrap=document.createElement("div");
+  wrap.style.cssText="max-width:1100px;margin:0 auto;padding:48px 24px 80px";
+
+  // Header
+  wrap.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;flex-wrap:wrap;gap:12px">
+    <div><h2 style="font-size:36px;font-weight:900;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:4px">Admin Dashboard</h2>
+    <p style="color:var(--muted)">Manage events, view bookings & analytics</p></div>
+    <button class="glow-btn" id="btn-create-event" style="padding:12px 22px;border-radius:11px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:14px;box-shadow:0 4px 22px rgba(0,229,255,.35)">+ Create Event</button>
+  </div>`;
+
+  // Stats
+  const totalReg=state.events.reduce((s,e)=>s+e.registered,0);
+  const totalRev=state.events.reduce((s,e)=>s+(e.price*e.registered),0);
+  const stats=document.createElement("div");
+  stats.style.cssText="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;margin-bottom:32px";
+  [
+    ["Total Events",state.events.length,"#00e5ff","✦"],
+    ["Total Bookings",state.bookings.length,"#00ffb3","🎫"],
+    ["Total Registered",totalReg,"#f472b6","👥"],
+    ["Total Revenue","$"+totalRev.toLocaleString(),"#fb923c","💰"],
+  ].forEach(([l,v,c,ic])=>{
+    const s=document.createElement("div");
+    s.className="glass";
+    s.style.cssText="border-radius:14px;padding:20px;border-color:rgba(0,229,255,.1);background:linear-gradient(145deg,rgba(0,229,255,.04),rgba(7,20,40,.8))";
+    s.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><span style="font-size:12px;color:var(--muted);font-weight:600">${l}</span><span style="font-size:22px">${ic}</span></div><div style="font-size:28px;font-weight:900;font-family:'Syne',sans-serif;color:${c}">${v}</div>`;
+    stats.appendChild(s);
+  });
+  wrap.appendChild(stats);
+
+  // Tabs
+  const tabs=document.createElement("div");
+  tabs.style.cssText="display:flex;gap:4px;margin-bottom:24px";
+  ["events","bookings","analytics"].forEach(t=>{
+    const btn=document.createElement("button");
+    btn.className="glow-btn";
+    const active=_adminTab===t;
+    btn.textContent=t.charAt(0).toUpperCase()+t.slice(1);
+    btn.style.cssText=`padding:9px 20px;border-radius:10px;border:1px solid ${active?"rgba(0,229,255,.4)":"rgba(255,255,255,.06)"};background:${active?"rgba(0,229,255,.12)":"transparent"};color:${active?"#00e5ff":"var(--muted)"};font-weight:600;font-size:13px`;
+    btn.onclick=()=>{_adminTab=t;render()};
+    tabs.appendChild(btn);
+  });
+  wrap.appendChild(tabs);
+
+  // Tab content
+  if(_adminTab==="events") wrap.appendChild(renderAdminEventsTable());
+  if(_adminTab==="bookings") wrap.appendChild(renderAdminBookingsTable());
+  if(_adminTab==="analytics") wrap.appendChild(renderAdminAnalytics());
+
+  // Event form modal
+  if(_showEventForm) wrap.appendChild(renderEventFormModal());
+
+  setTimeout(()=>{
+    document.getElementById("btn-create-event").onclick=()=>{
+      _editingEvent=null;_showEventForm=true;render();
+    };
+  },0);
+
+  return wrap;
+}
+
+function renderAdminEventsTable(){
+  const div=document.createElement("div");
+  div.style.cssText="overflow-x:auto";
+  let rows=state.events.map(ev=>`
+    <tr style="border-bottom:1px solid rgba(255,255,255,.05)">
+      <td style="padding:12px 10px;font-weight:700;font-size:13px">${ev.title}</td>
+      <td style="padding:12px 10px"><span class="tag">${ev.category}</span></td>
+      <td style="padding:12px 10px;font-size:12px;color:var(--muted)">${fmt(ev.date)}</td>
+      <td style="padding:12px 10px;font-size:13px">${ev.registered}/${ev.capacity}</td>
+      <td style="padding:12px 10px;font-size:13px;color:#00ffb3">${ev.price===0?"Free":"$"+ev.price}</td>
+      <td style="padding:12px 10px">
+        <div style="display:flex;gap:5px">
+          <button class="glow-btn" onclick="openEditEvent('${ev.id}')" style="padding:5px 12px;border-radius:7px;border:1px solid rgba(0,229,255,.22);background:rgba(0,229,255,.06);color:#00e5ff;font-size:10px;font-weight:700">Edit</button>
+          <button class="glow-btn" onclick="deleteEvent('${ev.id}')" style="padding:5px 12px;border-radius:7px;border:none;background:rgba(244,114,182,.09);color:#f472b6;font-size:10px;font-weight:700">Delete</button>
+        </div>
+      </td>
+    </tr>`).join("");
+  div.innerHTML=`<table style="width:100%;border-collapse:collapse">
+    <thead><tr style="border-bottom:1px solid rgba(0,229,255,.12)">
+      ${["Title","Category","Date","Registered","Price","Actions"].map(h=>`<th style="padding:10px;text-align:left;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.6px">${h.toUpperCase()}</th>`).join("")}
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+  return div;
+}
+
+function renderAdminBookingsTable(){
+  const div=document.createElement("div");
+  if(state.bookings.length===0){
+    div.innerHTML=`<p style="text-align:center;color:var(--muted);padding:40px">No bookings yet.</p>`;
+    return div;
+  }
+  div.style.cssText="overflow-x:auto";
+  const rows=state.bookings.map(bk=>`
+    <tr style="border-bottom:1px solid rgba(255,255,255,.05)">
+      <td style="padding:12px 10px;font-size:13px;font-weight:600">${bk.user_name}</td>
+      <td style="padding:12px 10px;font-size:12px;color:var(--muted)">${bk.user_email}</td>
+      <td style="padding:12px 10px;font-size:13px">${bk.event_title}</td>
+      <td style="padding:12px 10px;font-size:13px">${bk.tickets}</td>
+      <td style="padding:12px 10px;font-size:13px;color:#00ffb3">${bk.price_paid===0?"Free":"$"+bk.price_paid}</td>
+      <td style="padding:12px 10px"><span style="padding:3px 10px;border-radius:99px;font-size:10px;background:rgba(0,255,179,.08);border:1px solid rgba(0,255,179,.2);color:#00ffb3">Confirmed</span></td>
+    </tr>`).join("");
+  div.innerHTML=`<table style="width:100%;border-collapse:collapse">
+    <thead><tr style="border-bottom:1px solid rgba(0,229,255,.12)">
+      ${["Name","Email","Event","Tickets","Paid","Status"].map(h=>`<th style="padding:10px;text-align:left;font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.6px">${h.toUpperCase()}</th>`).join("")}
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+  return div;
+}
+
+function renderAdminAnalytics(){
+  const grid=document.createElement("div");
+  grid.style.cssText="display:grid;grid-template-columns:1fr;gap:14px";
+  state.events.forEach(ev=>{
+    const f=pct(ev.registered,ev.capacity);
+    const g=f>80?"linear-gradient(90deg,#f472b6,#ec4899)":f>60?"linear-gradient(90deg,#fb923c,#f59e0b)":"linear-gradient(90deg,#00e5ff,#00ffb3)";
+    const glow=f>80?"#f472b688":f>60?"#fb923c88":"#00e5ff88";
+    const s=document.createElement("div");
+    s.className="glass card-hover";
+    s.style.cssText="border-radius:15px;padding:20px;background:linear-gradient(145deg,rgba(0,229,255,.04),rgba(7,20,40,.8));border-color:rgba(0,229,255,.1)";
+    s.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
+      <div style="flex:1;padding-right:10px"><div style="font-weight:700;font-size:14px;margin-bottom:3px">${ev.title}</div><div style="font-size:10px;color:var(--muted)">${ev.category} · ${fmt(ev.date)}</div></div>
+      <div style="font-size:20px;font-weight:900;font-family:'Syne',sans-serif;background:${g};-webkit-background-clip:text;-webkit-text-fill-color:transparent">${f}%</div>
+    </div>
+    <div style="height:7px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden"><div style="height:100%;border-radius:99px;width:${f}%;background:${g};box-shadow:0 0 10px ${glow}"></div></div>
+    <div style="display:flex;justify-content:space-between;margin-top:9px;font-size:10px;color:var(--muted)">
+      <span>${ev.registered} registered</span>
+      <span style="color:#00ffb3">${ev.price===0?"Free":"$"+(ev.registered*ev.price).toLocaleString()+" rev."}</span>
+    </div>`;
+    grid.appendChild(s);
+  });
+  return grid;
+}
+
+// ── Event Form Modal ──────────────────────────────────────────────────────────
+function renderEventFormModal(){
+  const ev=_editingEvent||{};
+  const overlay=document.createElement("div");
+  overlay.style.cssText="position:fixed;inset:0;z-index:300;background:rgba(4,13,26,.87);backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:center;padding:24px";
+  overlay.onclick=e=>{if(e.target===overlay){_showEventForm=false;render()}};
+
+  const fields=[
+    ["title","Event Title","text",2],["location","Location","text",2],
+    ["date","Date","date",1],["time","Time","time",1],
+    ["capacity","Capacity","number",1],["price","Price ($)","number",1],
+    ["image","Image URL","text",2],["tags","Tags (comma-separated)","text",2],
+  ];
+
+  overlay.innerHTML=`<div class="glass2 fade-up" style="border-radius:20px;width:100%;max-width:590px;max-height:90vh;overflow-y:auto;padding:34px;background:linear-gradient(145deg,rgba(0,229,255,.065),rgba(7,20,40,.96));border-color:rgba(0,229,255,.2);box-shadow:0 0 70px rgba(0,229,255,.07)">
+    <h3 style="font-size:24px;margin-bottom:26px;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent">${_editingEvent?"Edit Event":"Create New Event"}</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      ${fields.map(([k,pl,t,cols])=>`
+        <div style="grid-column:span ${cols}">
+          <label style="font-size:10px;font-weight:700;color:var(--muted);display:block;margin-bottom:5px;letter-spacing:.8px">${pl.toUpperCase()}</label>
+          <input id="ef-${k}" type="${t}" placeholder="${pl}" class="input-glow" value="${ev[k]||""}"/>
+        </div>`).join("")}
+      <div style="grid-column:span 2">
+        <label style="font-size:10px;font-weight:700;color:var(--muted);display:block;margin-bottom:5px;letter-spacing:.8px">CATEGORY</label>
+        <select id="ef-category" class="input-glow">
+          ${["Conference","Concert","Workshop","Gala"].map(c=>`<option ${(ev.category||"Conference")===c?"selected":""}>${c}</option>`).join("")}
+        </select>
+      </div>
+      <div style="grid-column:span 2">
+        <label style="font-size:10px;font-weight:700;color:var(--muted);display:block;margin-bottom:5px;letter-spacing:.8px">DESCRIPTION</label>
+        <textarea id="ef-desc" placeholder="Event description…" rows="3" class="input-glow" style="resize:vertical">${ev.desc||""}</textarea>
+      </div>
+    </div>
+    <div id="ef-err" style="color:#f472b6;font-size:12px;margin-top:10px;min-height:16px"></div>
+    <div style="display:flex;gap:10px;margin-top:24px">
+      <button class="glow-btn" onclick="_showEventForm=false;render()" style="flex:1;padding:12px;border-radius:11px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.03);color:rgba(240,248,255,.65);font-weight:600;font-size:13px">Cancel</button>
+      <button class="glow-btn" id="ef-submit" onclick="submitEventForm()" style="flex:2;padding:12px;border-radius:11px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:14px;box-shadow:0 4px 22px rgba(0,229,255,.42)">${_editingEvent?"Save Changes":"Create Event"}</button>
+    </div>
+  </div>`;
+  return overlay;
+}
+
+async function submitEventForm(){
+  const get=id=>document.getElementById(id)?.value||"";
+  const data={
+    title:get("ef-title"),category:get("ef-category"),date:get("ef-date"),
+    time:get("ef-time"),location:get("ef-location"),capacity:get("ef-capacity"),
+    price:get("ef-price"),image:get("ef-image"),
+    tags:get("ef-tags").split(",").map(t=>t.trim()).filter(Boolean),
+    desc:get("ef-desc"),
+  };
+  const errEl=document.getElementById("ef-err");
+  const btn=document.getElementById("ef-submit");
+  btn.innerHTML=`<span class="spinner"></span>`;btn.disabled=true;
+  try{
+    if(_editingEvent){
+      await api("PUT",`/api/events/${_editingEvent.id}`,data);
+      toast("Event updated!");
+    } else {
+      await api("POST","/api/events",data);
+      toast("Event created!");
+    }
+    _showEventForm=false;
+    await loadEvents();
+    render();
+  } catch(e){
+    errEl.textContent=e.message;
+    btn.innerHTML=_editingEvent?"Save Changes":"Create Event";
+    btn.disabled=false;
+  }
+}
+
+function openEditEvent(eventId){
+  _editingEvent=state.events.find(e=>e.id===eventId);
+  _showEventForm=true;
+  render();
+}
+
+async function deleteEvent(eventId){
+  if(!confirm("Delete this event? All bookings will also be removed.")) return;
+  try{
+    await api("DELETE",`/api/events/${eventId}`);
+    toast("Event deleted");
+    await loadEvents();
+    render();
+  } catch(e){ toast(e.message,"err") }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  AUTH VIEW
+// ═══════════════════════════════════════════════════════════════
+let _authMode="login";
+let _resetEmail="";
+function renderAuthView(){
+  const wrap=document.createElement("div");
+  wrap.style.cssText="min-height:80vh;display:flex;align-items:center;justify-content:center;padding:40px 24px";
+
+  let title="Welcome back", desc="Login to your Eventique account", btnText="Login";
+  if(_authMode==="register"){title="Create account"; desc="Join Eventique today"; btnText="Create Account";}
+  if(_authMode==="forgot"){title="Reset Password"; desc="Enter email to get an OTP"; btnText="Send OTP";}
+  if(_authMode==="reset"){title="Enter OTP"; desc="Check your server console for the code"; btnText="Reset Password";}
+
+  let fieldsHtml = "";
+  if(_authMode==="forgot"){
+    fieldsHtml = `<div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">EMAIL</label><input id="au-email" class="input-glow" type="email" placeholder="Email address" value="${_resetEmail}"/></div>`;
+  } else if(_authMode==="reset"){
+    fieldsHtml = `<div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">OTP CODE</label><input id="au-otp" class="input-glow" type="text" placeholder="6-digit OTP"/></div>
+                  <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">NEW PASSWORD</label><input id="au-pass" class="input-glow" type="password" placeholder="New password"/></div>`;
+  } else {
+    fieldsHtml = `
+      ${_authMode==="register"?`<div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">FULL NAME</label><input id="au-name" class="input-glow" type="text" placeholder="Your name"/></div>`:""}
+      <div><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">EMAIL</label><input id="au-email" class="input-glow" type="email" placeholder="Email address"/></div>
+      <div><div style="display:flex;justify-content:space-between"><label style="font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.8px;display:block;margin-bottom:5px">PASSWORD</label>${_authMode==="login"?`<a href="#" onclick="_authMode='forgot';render();return false;" style="color:#00e5ff;font-size:10px;text-decoration:none">Forgot?</a>`:""}</div><input id="au-pass" class="input-glow" type="password" placeholder="Password (min 6 chars)"/></div>
+    `;
+  }
+
+  wrap.innerHTML=`<div class="glass2 fade-up" style="width:100%;max-width:420px;padding:40px;border-radius:22px;background:linear-gradient(145deg,rgba(0,229,255,.065),rgba(7,20,40,.96));border-color:rgba(0,229,255,.2)">
+    <h2 style="font-size:28px;font-weight:900;margin-bottom:6px;background:linear-gradient(90deg,#00e5ff,#00ffb3);-webkit-background-clip:text;-webkit-text-fill-color:transparent">${title}</h2>
+    <p style="color:var(--muted);font-size:13px;margin-bottom:28px">${desc}</p>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      ${fieldsHtml}
+    </div>
+    <div id="au-err" style="color:#f472b6;font-size:12px;margin-top:10px;min-height:16px"></div>
+    <button class="glow-btn" id="au-submit" onclick="submitAuth()" style="width:100%;margin-top:20px;padding:14px;border-radius:11px;border:none;background:linear-gradient(135deg,#00e5ff,#00ffb3);color:#040d1a;font-weight:800;font-size:15px;box-shadow:0 4px 22px rgba(0,229,255,.4)">${btnText}</button>
+    <p style="text-align:center;margin-top:18px;font-size:13px;color:var(--muted)">
+      ${(_authMode==="login"||_authMode==="register") ?
+        `${_authMode==="login"?"Don't have an account?":"Already have an account?"} <button onclick="_authMode='${_authMode==="login"?"register":"login"}';render()" style="background:none;border:none;color:#00e5ff;font-weight:700;cursor:pointer;font-size:13px">${_authMode==="login"?"Sign up":"Login"}</button>`
+        : `<button onclick="_authMode='login';render()" style="background:none;border:none;color:#00e5ff;font-weight:700;cursor:pointer;font-size:13px">Back to Login</button>`
+      }
+    </p>
+  </div>`;
+  return wrap;
+}
+
+async function submitAuth(){
+  const email=(document.getElementById("au-email")||{}).value||"";
+  const pass =(document.getElementById("au-pass")||{}).value||"";
+  const name =(document.getElementById("au-name")||{}).value||"";
+  const otp  =(document.getElementById("au-otp")||{}).value||"";
+  const errEl=document.getElementById("au-err");
+  const btn  =document.getElementById("au-submit");
+  errEl.textContent="";
+  btn.innerHTML=`<span class="spinner"></span>`;btn.disabled=true;
+  try{
+    if(_authMode==="forgot"){
+      if(!email){errEl.textContent="Please enter your email.";btn.innerHTML="Send OTP";btn.disabled=false;return}
+      const res = await api("POST","/api/auth/forgot-password",{email});
+      toast(res.message || "OTP Sent!");
+      _resetEmail = email;
+      _authMode = "reset";
+      render();
+      return;
+    }
+    if(_authMode==="reset"){
+      if(!otp || !pass){errEl.textContent="Please enter OTP and new password.";btn.innerHTML="Reset Password";btn.disabled=false;return}
+      const res = await api("POST","/api/auth/reset-password",{email:_resetEmail, otp, new_password:pass});
+      toast(res.message || "Password Reset!");
+      _authMode = "login";
+      render();
+      return;
+    }
+
+    let res;
+    if(_authMode==="login"){
+      res=await api("POST","/api/auth/login",{email,password:pass});
+    } else {
+      if(!name){errEl.textContent="Please enter your name.";btn.innerHTML="Create Account";btn.disabled=false;return}
+      res=await api("POST","/api/auth/register",{name,email,password:pass});
+    }
+    state.user=res.user;
+    state.token=res.token;
+    localStorage.setItem("eq_user",JSON.stringify(res.user));
+    localStorage.setItem("eq_token",res.token);
+    toast(`Welcome, ${res.user.name}! 👋`);
+    await loadBookings();
+    setView("home");
+  } catch(e){
+    errEl.textContent=e.message;
+    let btnTxt="Login";
+    if(_authMode==="register") btnTxt="Create Account";
+    if(_authMode==="forgot") btnTxt="Send OTP";
+    if(_authMode==="reset") btnTxt="Reset Password";
+    btn.innerHTML=btnTxt;
+    btn.disabled=false;
+  }
+}
+
+function logout(){
+  state.user=null;state.token="";state.bookings=[];
+  localStorage.removeItem("eq_user");localStorage.removeItem("eq_token");
+  toast("Logged out");render();
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  DATA LOADERS
+// ═══════════════════════════════════════════════════════════════
+async function loadEvents(){
+  try{
+    state.events=await api("GET","/api/events");
+  } catch(e){ console.error("Failed to load events",e) }
+}
+
+async function loadBookings(){
+  try{
+    const email=state.user?.email;
+    const qs=email?`?email=${encodeURIComponent(email)}`:"";
+    state.bookings=await api("GET","/api/bookings"+qs);
+  } catch(e){ state.bookings=[] }
+}
+
+async function cancelBooking(bookingId){
+  if(!confirm("Cancel this booking? Seats will be released.")) return;
+  try{
+    await api("DELETE",`/api/bookings/${bookingId}`);
+    toast("Booking cancelled");
+    await loadBookings();
+    await loadEvents();
+    render();
+  } catch(e){ toast(e.message,"err") }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  ROUTING
+// ═══════════════════════════════════════════════════════════════
+function setView(v){
+  state.view=v;
+  render();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+
+// ── Bootstrap ─────────────────────────────────────────────────
+(async function init(){
+  // Check if Razorpay is configured
+  try {
+    const status = await api("GET","/api/payment/status");
+    RAZORPAY_CONFIGURED = status.configured;
+    console.log("Payment status:", status);
+  } catch(e) {
+    console.log("Using demo mode (payment status unavailable)");
+  }
+  
+  state.loading=true;
+  render();
+  await Promise.all([loadEvents(), loadBookings()]);
+  state.loading=false;
+  render();
+})();
+</script>
+
+<!-- Razorpay checkout SDK – required for paid event booking -->
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+</body>
+</html>
